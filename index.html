@@ -1,0 +1,845 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>MP3 ReplayGain tag viewer</title>
+<style>
+  :root {
+    --bg: #0f1115;
+    --panel: #171a21;
+    --panel-2: #1d2129;
+    --line: #2a2f3a;
+    --text: #e7ecf3;
+    --muted: #8a93a4;
+    --accent: #6ee7b7;
+    --warn: #fbbf24;
+    --err: #f87171;
+    --link: #93c5fd;
+    --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; background: var(--bg); color: var(--text); font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+  body { padding: 24px; max-width: 1100px; margin: 0 auto; }
+  h1 { font-size: 1.4rem; margin: 0 0 4px; }
+  h2 { font-size: 1.0rem; margin: 18px 0 8px; color: var(--muted); font-weight: 600; letter-spacing: .02em; text-transform: uppercase; }
+  p.lead { color: var(--muted); margin: 0 0 20px; font-size: .92rem; }
+  .drop {
+    border: 2px dashed var(--line);
+    border-radius: 12px;
+    padding: 28px;
+    text-align: center;
+    background: var(--panel);
+    transition: border-color .15s, background .15s;
+    cursor: pointer;
+  }
+  .drop:hover, .drop.hover { border-color: var(--accent); background: var(--panel-2); }
+  .drop input[type=file] { display: none; }
+  .drop .hint { color: var(--muted); font-size: .9rem; margin-top: 6px; }
+  .drop .btn {
+    display: inline-block; margin-top: 10px; padding: 8px 14px;
+    background: var(--accent); color: #0f1115; border-radius: 8px; font-weight: 600; font-size: .9rem;
+  }
+  .file {
+    margin: 18px 0; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; overflow: hidden;
+  }
+  .file header {
+    padding: 12px 16px; background: var(--panel-2); border-bottom: 1px solid var(--line);
+    display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap;
+  }
+  .file header .name { font-weight: 600; }
+  .file header .meta { color: var(--muted); font-size: .85rem; }
+  .file .body { padding: 4px 16px 12px; }
+  .src { margin: 12px 0; }
+  .src h3 { font-size: .85rem; margin: 8px 0 6px; color: var(--accent); font-weight: 600; letter-spacing: .03em; text-transform: uppercase; }
+  table { width: 100%; border-collapse: collapse; font-size: .88rem; }
+  th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { font-weight: 600; color: var(--muted); font-size: .78rem; text-transform: uppercase; letter-spacing: .04em; }
+  td.key { font-family: var(--mono); color: var(--text); white-space: nowrap; }
+  td.val { font-family: var(--mono); color: var(--accent); }
+  td.note { color: var(--muted); font-size: .82rem; }
+  .empty { color: var(--muted); font-style: italic; padding: 8px 0; font-size: .88rem; }
+  .pill { display: inline-block; padding: 2px 8px; border-radius: 999px; background: var(--panel-2); border: 1px solid var(--line); font-size: .75rem; color: var(--muted); margin-right: 6px; }
+  .pill.found { color: var(--accent); border-color: var(--accent); }
+  .pill.warn { color: var(--warn); border-color: var(--warn); }
+  .pill.err { color: var(--err); border-color: var(--err); }
+  details { margin-top: 14px; background: var(--panel-2); border: 1px solid var(--line); border-radius: 8px; padding: 8px 12px; }
+  details summary { cursor: pointer; color: var(--muted); font-size: .85rem; }
+  details ul { margin: 8px 0; padding-left: 18px; color: var(--muted); font-size: .85rem; line-height: 1.55; }
+  details code { font-family: var(--mono); color: var(--text); background: rgba(255,255,255,.04); padding: 1px 5px; border-radius: 4px; }
+  .err-msg { color: var(--err); padding: 8px 0; font-size: .9rem; }
+  footer { margin-top: 32px; color: var(--muted); font-size: .8rem; text-align: center; }
+</style>
+</head>
+<body>
+  <h1>MP3 ReplayGain tag viewer</h1>
+  <p class="lead">Drop MP3 files below to inspect every ReplayGain value they carry. Files are read locally in your browser — nothing is uploaded.</p>
+
+  <label class="drop" id="drop" tabindex="0">
+    <input type="file" id="file" multiple accept=".mp3,audio/mpeg,audio/mp3">
+    <div><strong>Drop MP3 files here</strong> or click to choose</div>
+    <div class="hint">Multiple files welcome. Other formats are accepted too — parsing assumes MP3 layout.</div>
+    <div class="btn">Choose files</div>
+  </label>
+
+  <details>
+    <summary>Where ReplayGain can hide in an MP3</summary>
+    <ul>
+      <li><strong>ID3v2 TXXX frames</strong> (v2.3 / v2.4): <code>REPLAYGAIN_TRACK_GAIN</code>, <code>REPLAYGAIN_TRACK_PEAK</code>, <code>REPLAYGAIN_ALBUM_GAIN</code>, <code>REPLAYGAIN_ALBUM_PEAK</code>, <code>REPLAYGAIN_REFERENCE_LOUDNESS</code>, <code>REPLAYGAIN_TRACK_RANGE</code>, <code>REPLAYGAIN_ALBUM_RANGE</code>, <code>R128_TRACK_GAIN</code>, <code>R128_ALBUM_GAIN</code>, <code>MP3GAIN_*</code>. Case-insensitive in practice.</li>
+      <li><strong>ID3v2.2 TXX frames</strong>: legacy 3-character frame ID equivalent of TXXX.</li>
+      <li><strong>ID3v2.4 RVA2 frames</strong>: the official standard "Relative volume adjustment 2", identified by <code>track</code> or <code>album</code>. Stores gain as signed fixed-point dB and peak as raw bits.</li>
+      <li><strong>ID3v2.3 RVAD / XRVA frames</strong>: deprecated/experimental volume-adjustment frames that some encoders used for ReplayGain.</li>
+      <li><strong>APEv2 tags</strong> (often appended at end of file, sometimes after an ID3v1 tag): same <code>REPLAYGAIN_*</code> keys; some pre-2010 tools wrote APE rather than ID3v2.</li>
+      <li><strong>LAME / Xing header</strong> inside the first MPEG audio frame: 16-bit "Radio" and "Audiophile" Replay Gain fields plus a peak amplitude float. Written by LAME at encode time.</li>
+      <li><strong>MP3Gain tags</strong>: <code>MP3GAIN_MINMAX</code>, <code>MP3GAIN_ALBUM_MINMAX</code>, <code>MP3GAIN_UNDO</code> — written by mp3gain when it actually modifies the audio data. May appear in either ID3v2 or APEv2.</li>
+      <li><strong>ID3v1</strong>: detected for completeness but cannot carry ReplayGain (no user-text fields).</li>
+    </ul>
+  </details>
+
+  <div id="results"></div>
+
+  <footer>Local, offline parser. No data leaves your browser.</footer>
+
+<script>
+'use strict';
+
+// ============================================================================
+// Utilities
+// ============================================================================
+const RG_KEYS = [
+  'REPLAYGAIN_TRACK_GAIN', 'REPLAYGAIN_TRACK_PEAK',
+  'REPLAYGAIN_ALBUM_GAIN', 'REPLAYGAIN_ALBUM_PEAK',
+  'REPLAYGAIN_TRACK_RANGE', 'REPLAYGAIN_ALBUM_RANGE',
+  'REPLAYGAIN_REFERENCE_LOUDNESS',
+  'R128_TRACK_GAIN', 'R128_ALBUM_GAIN',
+  'MP3GAIN_MINMAX', 'MP3GAIN_ALBUM_MINMAX', 'MP3GAIN_UNDO',
+];
+const RG_KEYS_UPPER = new Set(RG_KEYS.map(k => k.toUpperCase()));
+
+function isReplayGainKey(k) {
+  if (!k) return false;
+  const u = k.toUpperCase();
+  if (RG_KEYS_UPPER.has(u)) return true;
+  if (u.startsWith('REPLAYGAIN_')) return true;
+  if (u.startsWith('R128_')) return true;
+  if (u.startsWith('MP3GAIN_')) return true;
+  return false;
+}
+
+function bytesToHex(bytes, max = 32) {
+  const out = [];
+  for (let i = 0; i < Math.min(bytes.length, max); i++) {
+    out.push(bytes[i].toString(16).padStart(2, '0'));
+  }
+  if (bytes.length > max) out.push('…');
+  return out.join(' ');
+}
+
+function decodeText(bytes, encoding) {
+  // encoding: 0 = ISO-8859-1, 1 = UTF-16 with BOM, 2 = UTF-16BE, 3 = UTF-8
+  try {
+    if (encoding === 0) return new TextDecoder('iso-8859-1').decode(bytes);
+    if (encoding === 1) {
+      // BOM determines endianness
+      if (bytes.length >= 2 && bytes[0] === 0xFF && bytes[1] === 0xFE)
+        return new TextDecoder('utf-16le').decode(bytes.subarray(2));
+      if (bytes.length >= 2 && bytes[0] === 0xFE && bytes[1] === 0xFF)
+        return new TextDecoder('utf-16be').decode(bytes.subarray(2));
+      return new TextDecoder('utf-16le').decode(bytes); // fallback
+    }
+    if (encoding === 2) return new TextDecoder('utf-16be').decode(bytes);
+    if (encoding === 3) return new TextDecoder('utf-8').decode(bytes);
+  } catch (e) { /* fall through */ }
+  return new TextDecoder('iso-8859-1').decode(bytes);
+}
+
+function splitOnNull(bytes, encoding) {
+  // Returns [textBytes, restBytes] split on first null terminator appropriate for encoding.
+  const wide = (encoding === 1 || encoding === 2);
+  if (wide) {
+    for (let i = 0; i + 1 < bytes.length; i += 2) {
+      if (bytes[i] === 0 && bytes[i+1] === 0) {
+        return [bytes.subarray(0, i), bytes.subarray(i + 2)];
+      }
+    }
+  } else {
+    for (let i = 0; i < bytes.length; i++) {
+      if (bytes[i] === 0) {
+        return [bytes.subarray(0, i), bytes.subarray(i + 1)];
+      }
+    }
+  }
+  return [bytes, new Uint8Array(0)];
+}
+
+function stripTrailingNulls(bytes, encoding) {
+  // Some writers don't terminate; others double-terminate. Trim trailing nulls.
+  const wide = (encoding === 1 || encoding === 2);
+  let end = bytes.length;
+  if (wide) {
+    while (end >= 2 && bytes[end-1] === 0 && bytes[end-2] === 0) end -= 2;
+  } else {
+    while (end >= 1 && bytes[end-1] === 0) end -= 1;
+  }
+  return bytes.subarray(0, end);
+}
+
+function readSynchsafe32(view, offset) {
+  return (view.getUint8(offset) << 21)
+       | (view.getUint8(offset + 1) << 14)
+       | (view.getUint8(offset + 2) << 7)
+       |  view.getUint8(offset + 3);
+}
+
+function readUint32BE(view, offset) {
+  return view.getUint32(offset, false);
+}
+
+function readUint24BE(view, offset) {
+  return (view.getUint8(offset) << 16) | (view.getUint8(offset + 1) << 8) | view.getUint8(offset + 2);
+}
+
+function asciiString(bytes) {
+  let s = '';
+  for (const b of bytes) s += String.fromCharCode(b);
+  return s;
+}
+
+function deUnsynchronize(bytes) {
+  // Replace every 0xFF 0x00 pair with a single 0xFF.
+  const out = [];
+  for (let i = 0; i < bytes.length; i++) {
+    out.push(bytes[i]);
+    if (bytes[i] === 0xFF && i + 1 < bytes.length && bytes[i+1] === 0x00) {
+      i++; // skip the inserted null
+    }
+  }
+  return new Uint8Array(out);
+}
+
+// ============================================================================
+// ID3v2 parser
+// ============================================================================
+function parseID3v2(buf) {
+  // buf is the entire file as Uint8Array. Returns { found, version, frames[], rawSize }.
+  if (buf.length < 10) return { found: false };
+  if (buf[0] !== 0x49 || buf[1] !== 0x44 || buf[2] !== 0x33) return { found: false }; // "ID3"
+  const major = buf[3], revision = buf[4];
+  if (major === 0xFF || revision === 0xFF) return { found: false };
+  const flags = buf[5];
+  const size = (buf[6] << 21) | (buf[7] << 14) | (buf[8] << 7) | buf[9];
+
+  const unsync = (flags & 0x80) !== 0;
+  const extHeader = (flags & 0x40) !== 0;
+  const experimental = (flags & 0x20) !== 0;
+  const footer = (flags & 0x10) !== 0;
+
+  let body = buf.subarray(10, 10 + size);
+  if (major === 2 || major === 3) {
+    // In v2.2/v2.3 unsynchronization applies to the whole tag.
+    if (unsync) body = deUnsynchronize(body);
+  }
+  // In v2.4 unsynchronization is per-frame, handled below.
+
+  let cursor = 0;
+
+  // Skip extended header if present (v2.3 / v2.4)
+  if (extHeader) {
+    if (major === 3) {
+      // v2.3: 4-byte size + 2 flag bytes + 4-byte padding size [+ 4-byte CRC]
+      const ehSize = (body[cursor] << 24) | (body[cursor+1] << 16) | (body[cursor+2] << 8) | body[cursor+3];
+      cursor += 4 + ehSize;
+    } else if (major === 4) {
+      // v2.4: synchsafe size includes itself
+      const ehSize = (body[cursor] << 21) | (body[cursor+1] << 14) | (body[cursor+2] << 7) | body[cursor+3];
+      cursor += ehSize;
+    }
+  }
+
+  const frames = [];
+  const isV22 = (major === 2);
+  const idLen = isV22 ? 3 : 4;
+  const sizeLen = isV22 ? 3 : 4;
+  const flagsLen = isV22 ? 0 : 2;
+
+  while (cursor + idLen + sizeLen + flagsLen <= body.length) {
+    // Stop at padding (zero byte where frame ID should start).
+    if (body[cursor] === 0) break;
+
+    const idBytes = body.subarray(cursor, cursor + idLen);
+    const id = asciiString(idBytes);
+    cursor += idLen;
+
+    let frameSize;
+    if (isV22) {
+      frameSize = (body[cursor] << 16) | (body[cursor+1] << 8) | body[cursor+2];
+      cursor += 3;
+    } else if (major === 3) {
+      frameSize = (body[cursor] << 24) | (body[cursor+1] << 16) | (body[cursor+2] << 8) | body[cursor+3];
+      cursor += 4;
+    } else {
+      // v2.4 synchsafe
+      frameSize = (body[cursor] << 21) | (body[cursor+1] << 14) | (body[cursor+2] << 7) | body[cursor+3];
+      cursor += 4;
+      // Some buggy writers use non-synchsafe sizes in v2.4 tags. Detect by sanity check.
+      if (frameSize > body.length - cursor) {
+        const tryRegular = (body[cursor-4] << 24) | (body[cursor-3] << 16) | (body[cursor-2] << 8) | body[cursor-1];
+        if (tryRegular <= body.length - cursor) frameSize = tryRegular;
+      }
+    }
+
+    let frameFlags1 = 0, frameFlags2 = 0;
+    if (!isV22) {
+      frameFlags1 = body[cursor];
+      frameFlags2 = body[cursor + 1];
+      cursor += 2;
+    }
+
+    if (frameSize < 0 || cursor + frameSize > body.length) break;
+
+    let data = body.subarray(cursor, cursor + frameSize);
+
+    // v2.4 per-frame unsynchronization (flag bit 0x02 of frameFlags2)
+    if (major === 4 && (frameFlags2 & 0x02)) {
+      data = deUnsynchronize(data);
+    }
+    // v2.4 data length indicator (flag bit 0x01 of frameFlags2) prefixes 4 synchsafe bytes
+    if (major === 4 && (frameFlags2 & 0x01)) {
+      data = data.subarray(4);
+    }
+
+    frames.push({ id, data, major });
+    cursor += frameSize;
+  }
+
+  return { found: true, major, revision, flags, size, unsync, frames };
+}
+
+function extractID3v2ReplayGain(tag) {
+  // Returns array of { kind, key, value, note, source }
+  const found = [];
+  if (!tag.found) return found;
+
+  const version = `ID3v2.${tag.major}`;
+
+  for (const frame of tag.frames) {
+    // TXXX (v2.3/2.4) or TXX (v2.2): user-defined text. Description = key, value = value.
+    if (frame.id === 'TXXX' || frame.id === 'TXX') {
+      if (frame.data.length < 1) continue;
+      const encoding = frame.data[0];
+      const [descBytes, valBytes] = splitOnNull(frame.data.subarray(1), encoding);
+      const desc = decodeText(descBytes, encoding).trim();
+      const val = decodeText(stripTrailingNulls(valBytes, encoding), encoding).trim();
+      if (isReplayGainKey(desc)) {
+        found.push({
+          source: `${version} ${frame.id}`,
+          key: desc,
+          value: val,
+          note: `encoding=${['ISO-8859-1','UTF-16+BOM','UTF-16BE','UTF-8'][encoding] || encoding}`
+        });
+      }
+    }
+    // RVA2 (v2.4 standard relative volume adjustment 2)
+    else if (frame.id === 'RVA2' || frame.id === 'XRVA') {
+      // [identifier null-terminated ASCII][channel(1)][gain(2,signed)][peak bits(1)][peak(variable)]...
+      const data = frame.data;
+      let i = 0;
+      while (i < data.length && data[i] !== 0) i++;
+      const identifier = asciiString(data.subarray(0, i));
+      i++; // skip null
+      while (i + 4 <= data.length) {
+        const channel = data[i]; i++;
+        const gainRaw = (data[i] << 8) | data[i+1];
+        const gainSigned = gainRaw >= 0x8000 ? gainRaw - 0x10000 : gainRaw;
+        const gainDb = gainSigned / 512.0;
+        i += 2;
+        const peakBits = data[i]; i++;
+        const peakBytes = Math.ceil(peakBits / 8);
+        let peakStr = '';
+        if (peakBits > 0 && i + peakBytes <= data.length) {
+          let peakInt = 0;
+          for (let p = 0; p < peakBytes; p++) peakInt = (peakInt << 8) | data[i + p];
+          // Peak is stored as an unsigned integer with peakBits significant bits, fractional.
+          // Per ID3v2.4 spec: peak value as a fractional number, MSB-aligned within peakBytes.
+          // Common implementation: peak / (2^peakBits - 1) (some writers use 2^peakBits).
+          const denom = (1 << peakBits) - 1;
+          const peakFloat = denom > 0 ? peakInt / denom : 0;
+          peakStr = peakFloat.toFixed(6);
+        }
+        i += peakBytes;
+        const channelNames = { 1: 'master', 2: 'frontRight', 3: 'frontLeft', 4: 'backRight', 5: 'backLeft', 6: 'frontCentre', 7: 'backCentre', 8: 'subwoofer' };
+        const chName = channelNames[channel] || `channel${channel}`;
+        found.push({
+          source: `${version} ${frame.id}`,
+          key: `${identifier} / ${chName} gain`,
+          value: `${gainDb.toFixed(2)} dB`,
+          note: `raw=0x${gainRaw.toString(16).padStart(4,'0')} (signed ${gainSigned}, /512)`
+        });
+        if (peakStr) {
+          found.push({
+            source: `${version} ${frame.id}`,
+            key: `${identifier} / ${chName} peak`,
+            value: peakStr,
+            note: `${peakBits}-bit fractional peak`
+          });
+        }
+      }
+    }
+    // RVAD (v2.3 deprecated) - format varies, some encoders used it for ReplayGain.
+    else if (frame.id === 'RVAD' || frame.id === 'RVA') {
+      const data = frame.data;
+      if (data.length >= 4) {
+        const incDec = data[0];
+        const bitsUsed = data[1];
+        const bytesPerValue = Math.ceil(bitsUsed / 8);
+        let i = 2;
+        if (i + bytesPerValue * 2 <= data.length) {
+          let right = 0, left = 0;
+          for (let p = 0; p < bytesPerValue; p++) right = (right << 8) | data[i + p];
+          i += bytesPerValue;
+          for (let p = 0; p < bytesPerValue; p++) left = (left << 8) | data[i + p];
+          const rightSign = (incDec & 0x01) ? 1 : -1;
+          const leftSign  = (incDec & 0x02) ? 1 : -1;
+          found.push({
+            source: `${version} ${frame.id}`,
+            key: 'relative volume (right)',
+            value: `${rightSign * right}`,
+            note: `deprecated frame; ${bitsUsed}-bit value, sign from incdec flags (raw=${bytesToHex(data, 16)})`
+          });
+          found.push({
+            source: `${version} ${frame.id}`,
+            key: 'relative volume (left)',
+            value: `${leftSign * left}`,
+            note: `deprecated frame; ${bitsUsed}-bit value`
+          });
+        } else {
+          found.push({
+            source: `${version} ${frame.id}`,
+            key: '(unparsed RVAD)',
+            value: '—',
+            note: `raw bytes: ${bytesToHex(data, 32)}`
+          });
+        }
+      }
+    }
+  }
+  return found;
+}
+
+// ============================================================================
+// APEv2 parser
+// ============================================================================
+function parseAPE(buf) {
+  // APE tags: 32-byte header/footer with "APETAGEX" signature.
+  // Footer is typically at end of file, optionally followed by 128-byte ID3v1.
+  // Header can be at start of file (uncommon) or just before items (when both header and footer present).
+  const SIG = 'APETAGEX';
+  const results = [];
+
+  // Helper: scan for APETAGEX at end of file (optionally past an ID3v1).
+  function findFooterAt(startOffset) {
+    // startOffset points to where to look for the footer (32 bytes).
+    if (startOffset < 0 || startOffset + 32 > buf.length) return null;
+    if (asciiString(buf.subarray(startOffset, startOffset + 8)) !== SIG) return null;
+    const view = new DataView(buf.buffer, buf.byteOffset + startOffset);
+    const version = view.getUint32(8, true);
+    const tagSize = view.getUint32(12, true); // includes footer, excludes header
+    const itemCount = view.getUint32(16, true);
+    const flags = view.getUint32(20, true);
+    const hasHeader = (flags & 0x80000000) !== 0;
+    const isHeader = (flags & 0x20000000) !== 0; // bit 29 set = this is a header
+    return { offset: startOffset, version, tagSize, itemCount, flags, hasHeader, isHeader };
+  }
+
+  let footer = null;
+  // 1) Footer at very end
+  footer = findFooterAt(buf.length - 32);
+  // 2) Footer just before ID3v1 (128 bytes from end)
+  if (!footer && buf.length >= 128 + 32) {
+    if (asciiString(buf.subarray(buf.length - 128, buf.length - 125)) === 'TAG') {
+      footer = findFooterAt(buf.length - 128 - 32);
+    }
+  }
+
+  if (!footer) {
+    // Look for a header at the beginning (rare).
+    if (buf.length >= 32 && asciiString(buf.subarray(0, 8)) === SIG) {
+      const view = new DataView(buf.buffer, buf.byteOffset);
+      const tagSize = view.getUint32(12, true);
+      const itemCount = view.getUint32(16, true);
+      const flags = view.getUint32(20, true);
+      const isHeader = (flags & 0x20000000) !== 0;
+      if (isHeader) {
+        return parseAPEItems(buf, 32, tagSize - 32, itemCount, view.getUint32(8, true), 'header-at-start');
+      }
+    }
+    return null;
+  }
+
+  // Items live BEFORE the footer; tagSize includes the 32-byte footer.
+  const itemsSize = footer.tagSize - 32;
+  let itemsStart = footer.offset - itemsSize;
+  if (footer.hasHeader) {
+    // If a header exists, it's an extra 32 bytes BEFORE the items area; but tagSize for the
+    // FOOTER excludes the header. Items still start at footer.offset - itemsSize.
+  }
+  if (itemsStart < 0) return null;
+  return parseAPEItems(buf, itemsStart, itemsSize, footer.itemCount, footer.version, 'footer-at-end');
+}
+
+function parseAPEItems(buf, start, itemsSize, itemCount, version, where) {
+  const items = [];
+  let cursor = start;
+  const end = start + itemsSize;
+  for (let n = 0; n < itemCount && cursor + 8 < end; n++) {
+    const view = new DataView(buf.buffer, buf.byteOffset + cursor);
+    const valueSize = view.getUint32(0, true);
+    const flags = view.getUint32(4, true);
+    cursor += 8;
+    // Key: null-terminated ASCII
+    let keyEnd = cursor;
+    while (keyEnd < end && buf[keyEnd] !== 0) keyEnd++;
+    const key = asciiString(buf.subarray(cursor, keyEnd));
+    cursor = keyEnd + 1;
+    const valueBytes = buf.subarray(cursor, cursor + valueSize);
+    cursor += valueSize;
+    const itemType = (flags >> 1) & 0x3; // 0=UTF-8 text, 1=binary, 2=external locator, 3=reserved
+    let value;
+    if (itemType === 1) {
+      value = `<binary, ${valueSize} bytes: ${bytesToHex(valueBytes, 16)}>`;
+    } else {
+      try { value = new TextDecoder('utf-8').decode(valueBytes); }
+      catch { value = asciiString(valueBytes); }
+    }
+    items.push({ key, value, itemType, valueSize });
+  }
+  return { version, where, items };
+}
+
+function extractAPEReplayGain(ape) {
+  const found = [];
+  if (!ape) return found;
+  for (const item of ape.items) {
+    if (isReplayGainKey(item.key)) {
+      found.push({
+        source: `APEv2 (${ape.where}, v${ape.version})`,
+        key: item.key,
+        value: item.value,
+        note: `itemType=${['UTF-8','binary','locator','reserved'][item.itemType] || item.itemType}`
+      });
+    }
+  }
+  return found;
+}
+
+// ============================================================================
+// LAME / Xing header parser (inside first MPEG audio frame)
+// ============================================================================
+function findFirstMpegFrame(buf, startOffset) {
+  // Look for sync word: 11 bits set: 0xFF and (next & 0xE0) === 0xE0
+  // We require version != reserved, layer != reserved, bitrate != bad, sample rate != reserved.
+  for (let i = startOffset; i + 4 < buf.length && i < startOffset + 0x40000; i++) {
+    if (buf[i] !== 0xFF) continue;
+    const b1 = buf[i+1];
+    if ((b1 & 0xE0) !== 0xE0) continue;
+    const versionId = (b1 >> 3) & 0x03; // 0=2.5, 1=reserved, 2=2, 3=1
+    const layer = (b1 >> 1) & 0x03;     // 0=reserved, 1=III, 2=II, 3=I
+    if (versionId === 1) continue;
+    if (layer === 0) continue;
+    const b2 = buf[i+2];
+    const bitrateIdx = (b2 >> 4) & 0x0F;
+    const sampleRateIdx = (b2 >> 2) & 0x03;
+    if (bitrateIdx === 0x0F || sampleRateIdx === 0x03) continue;
+    // Accept only layer III (mp3)
+    if (layer !== 1) continue;
+    return { offset: i, versionId, layer, b2, b3: buf[i+3] };
+  }
+  return null;
+}
+
+function parseLAMEHeader(buf, audioStart) {
+  // After the 4-byte MPEG header, the side info comes before Xing/Info.
+  // Side info offset depends on MPEG version and channel mode.
+  const b1 = buf[audioStart + 1];
+  const b3 = buf[audioStart + 3];
+  const versionId = (b1 >> 3) & 0x03; // 3 = MPEG1, 2 = MPEG2, 0 = MPEG2.5
+  const channelMode = (b3 >> 6) & 0x03; // 3 = mono
+  const isMpeg1 = (versionId === 3);
+  const isMono = (channelMode === 3);
+  let sideInfoLen;
+  if (isMpeg1) sideInfoLen = isMono ? 17 : 32;
+  else sideInfoLen = isMono ? 9 : 17;
+
+  const xingOffset = audioStart + 4 + sideInfoLen;
+  if (xingOffset + 120 > buf.length) return null;
+
+  const magic = asciiString(buf.subarray(xingOffset, xingOffset + 4));
+  if (magic !== 'Xing' && magic !== 'Info') return null;
+
+  const flagsView = new DataView(buf.buffer, buf.byteOffset + xingOffset + 4);
+  const flags = flagsView.getUint32(0, false);
+  let pos = xingOffset + 8;
+  if (flags & 0x01) pos += 4; // frames
+  if (flags & 0x02) pos += 4; // bytes
+  if (flags & 0x04) pos += 100; // TOC
+  if (flags & 0x08) pos += 4; // quality
+
+  // LAME extension starts here. First 9 bytes: encoder version (e.g., "LAME3.99r")
+  if (pos + 36 > buf.length) return null;
+  const lameMagic = asciiString(buf.subarray(pos, pos + 4));
+  if (lameMagic !== 'LAME' && lameMagic !== 'Lavc' && lameMagic !== 'Lame') return null;
+
+  const encoderVersion = asciiString(buf.subarray(pos, pos + 9));
+  // pos + 9: tag revision (4 bits) + VBR method (4 bits)
+  // pos + 10: lowpass (kHz/100)
+  const peakOffset = pos + 11;
+  const peakAmplitudeView = new DataView(buf.buffer, buf.byteOffset + peakOffset);
+  // Per LAME spec: 4 bytes, big-endian IEEE 754 float, "Peak signal amplitude".
+  // Value is the peak as a fractional number (1.0 = full scale).
+  const peakAmplitude = peakAmplitudeView.getFloat32(0, false);
+
+  // Replay Gain fields: 2 bytes each.
+  // Layout per 16-bit big-endian value:
+  //   bits 15-13: name code  (1 = Radio, 2 = Audiophile)
+  //   bits 12-10: originator (0 = unset, 1 = artist, 2 = user, 3 = automatic, 4 = RMS)
+  //   bit 9: sign (1 = negative)
+  //   bits 8-0: absolute gain in 0.1 dB units (so divide by 10)
+  function decodeRG(v) {
+    const name = (v >> 13) & 0x07;
+    const orig = (v >> 10) & 0x07;
+    const sign = (v >> 9) & 0x01;
+    const value = v & 0x1FF;
+    if (name === 0 && orig === 0 && value === 0) return null; // unset
+    const db = (sign ? -1 : 1) * value / 10.0;
+    const nameStr = { 1: 'Radio (track)', 2: 'Audiophile (album)' }[name] || `name=${name}`;
+    const origStr = { 0: 'unset', 1: 'artist', 2: 'user', 3: 'automatic', 4: 'RMS' }[orig] || `orig=${orig}`;
+    return { nameStr, origStr, db, raw: v };
+  }
+
+  const radioView = new DataView(buf.buffer, buf.byteOffset + pos + 15);
+  const audioView = new DataView(buf.buffer, buf.byteOffset + pos + 17);
+  const radioRaw = radioView.getUint16(0, false);
+  const audioRaw = audioView.getUint16(0, false);
+  const radio = decodeRG(radioRaw);
+  const audio = decodeRG(audioRaw);
+
+  return {
+    found: true,
+    xingTagKind: magic,
+    encoderVersion,
+    peakAmplitude,
+    radio, audio,
+    audioStart,
+    xingOffset,
+  };
+}
+
+function extractLAMEReplayGain(lame) {
+  const found = [];
+  if (!lame || !lame.found) return found;
+  const src = `LAME header (${lame.xingTagKind} @ ${lame.encoderVersion.trim()})`;
+  if (!isNaN(lame.peakAmplitude) && lame.peakAmplitude > 0 && lame.peakAmplitude < 1e6) {
+    found.push({
+      source: src,
+      key: 'Peak signal amplitude',
+      value: lame.peakAmplitude.toFixed(6),
+      note: 'fractional (1.0 = full scale)'
+    });
+  }
+  if (lame.radio) {
+    found.push({
+      source: src,
+      key: lame.radio.nameStr,
+      value: `${lame.radio.db.toFixed(1)} dB`,
+      note: `originator=${lame.radio.origStr}, raw=0x${lame.radio.raw.toString(16).padStart(4,'0')}`
+    });
+  }
+  if (lame.audio) {
+    found.push({
+      source: src,
+      key: lame.audio.nameStr,
+      value: `${lame.audio.db.toFixed(1)} dB`,
+      note: `originator=${lame.audio.origStr}, raw=0x${lame.audio.raw.toString(16).padStart(4,'0')}`
+    });
+  }
+  return found;
+}
+
+// ============================================================================
+// ID3v1 detection (for completeness — does not carry ReplayGain)
+// ============================================================================
+function detectID3v1(buf) {
+  if (buf.length < 128) return null;
+  const tag = buf.subarray(buf.length - 128);
+  if (asciiString(tag.subarray(0, 3)) !== 'TAG') return null;
+  return { present: true };
+}
+
+// ============================================================================
+// Top-level parse for one file
+// ============================================================================
+async function parseFile(file) {
+  const ab = await file.arrayBuffer();
+  const buf = new Uint8Array(ab);
+  const result = {
+    name: file.name,
+    size: buf.length,
+    sources: [],         // [{name, found:[{key,value,note,source}], present:bool, summary:string}]
+    perTagFound: {},
+  };
+
+  // ID3v2
+  const id3 = parseID3v2(buf);
+  const id3Found = extractID3v2ReplayGain(id3);
+  result.sources.push({
+    name: id3.found ? `ID3v2.${id3.major} tag` : 'ID3v2 tag',
+    present: id3.found,
+    summary: id3.found
+      ? `${id3.frames.length} frame${id3.frames.length === 1 ? '' : 's'} parsed${id3.unsync ? ', unsynchronization applied' : ''}; tag size ${id3.size} bytes`
+      : 'not present',
+    found: id3Found,
+  });
+
+  // APEv2
+  const ape = parseAPE(buf);
+  const apeFound = extractAPEReplayGain(ape);
+  result.sources.push({
+    name: 'APEv2 tag',
+    present: !!ape,
+    summary: ape ? `${ape.items.length} item${ape.items.length === 1 ? '' : 's'} (${ape.where}, v${ape.version})` : 'not present',
+    found: apeFound,
+  });
+
+  // LAME / Xing header inside first MPEG audio frame
+  // Start looking after any ID3v2 tag.
+  const audioSearchStart = id3.found ? (10 + id3.size) : 0;
+  const frame = findFirstMpegFrame(buf, audioSearchStart);
+  let lame = null;
+  if (frame) lame = parseLAMEHeader(buf, frame.offset);
+  const lameFound = extractLAMEReplayGain(lame);
+  result.sources.push({
+    name: 'LAME header (in first MPEG frame)',
+    present: !!(lame && lame.found),
+    summary: lame && lame.found
+      ? `${lame.xingTagKind} tag + ${lame.encoderVersion.trim()} at file offset ${lame.xingOffset}`
+      : (frame ? 'first MPEG frame found, but no LAME/Xing extension' : 'no MPEG frame found'),
+    found: lameFound,
+  });
+
+  // ID3v1
+  const id3v1 = detectID3v1(buf);
+  result.sources.push({
+    name: 'ID3v1 tag',
+    present: !!id3v1,
+    summary: id3v1 ? 'present (cannot carry ReplayGain — informational only)' : 'not present',
+    found: [],
+  });
+
+  return result;
+}
+
+// ============================================================================
+// UI
+// ============================================================================
+const dropEl = document.getElementById('drop');
+const fileEl = document.getElementById('file');
+const resultsEl = document.getElementById('results');
+
+dropEl.addEventListener('click', () => fileEl.click());
+dropEl.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); fileEl.click(); }});
+['dragenter','dragover'].forEach(ev => dropEl.addEventListener(ev, e => { e.preventDefault(); dropEl.classList.add('hover'); }));
+['dragleave','drop'].forEach(ev => dropEl.addEventListener(ev, e => { e.preventDefault(); dropEl.classList.remove('hover'); }));
+dropEl.addEventListener('drop', e => {
+  const files = [...(e.dataTransfer.files || [])];
+  handleFiles(files);
+});
+fileEl.addEventListener('change', e => {
+  handleFiles([...e.target.files]);
+  fileEl.value = '';
+});
+
+async function handleFiles(files) {
+  for (const f of files) {
+    const card = document.createElement('div');
+    card.className = 'file';
+    card.innerHTML = `<header><span class="name">${escapeHtml(f.name)}</span><span class="meta">${formatBytes(f.size)} • parsing…</span></header><div class="body"></div>`;
+    resultsEl.prepend(card);
+    try {
+      const result = await parseFile(f);
+      renderResult(card, result);
+    } catch (err) {
+      card.querySelector('.body').innerHTML = `<div class="err-msg">Parse error: ${escapeHtml(err.message)}</div>`;
+      card.querySelector('header .meta').textContent = `${formatBytes(f.size)} • error`;
+    }
+  }
+}
+
+function renderResult(card, r) {
+  const totalFound = r.sources.reduce((n, s) => n + s.found.length, 0);
+  const meta = `${formatBytes(r.size)} • ${totalFound} ReplayGain value${totalFound === 1 ? '' : 's'} found`;
+  card.querySelector('header .meta').textContent = meta;
+
+  const body = card.querySelector('.body');
+  body.innerHTML = '';
+
+  // Pills row
+  const pills = document.createElement('div');
+  pills.style.margin = '10px 0 4px';
+  for (const s of r.sources) {
+    const pill = document.createElement('span');
+    pill.className = 'pill ' + (s.found.length > 0 ? 'found' : (s.present ? 'warn' : ''));
+    pill.textContent = `${s.name}: ${s.found.length > 0 ? `${s.found.length} RG` : (s.present ? 'present, no RG' : 'absent')}`;
+    pills.appendChild(pill);
+  }
+  body.appendChild(pills);
+
+  // Per-source sections
+  for (const s of r.sources) {
+    const section = document.createElement('div');
+    section.className = 'src';
+    const h = document.createElement('h3');
+    h.textContent = s.name;
+    section.appendChild(h);
+
+    const note = document.createElement('div');
+    note.className = 'empty';
+    note.textContent = s.summary;
+    section.appendChild(note);
+
+    if (s.found.length > 0) {
+      const table = document.createElement('table');
+      table.innerHTML = `<thead><tr><th>Source</th><th>Key</th><th>Value</th><th>Notes</th></tr></thead>`;
+      const tbody = document.createElement('tbody');
+      for (const f of s.found) {
+        const tr = document.createElement('tr');
+        tr.innerHTML = `<td class="note">${escapeHtml(f.source)}</td><td class="key">${escapeHtml(f.key)}</td><td class="val">${escapeHtml(String(f.value))}</td><td class="note">${escapeHtml(f.note || '')}</td>`;
+        tbody.appendChild(tr);
+      }
+      table.appendChild(tbody);
+      section.appendChild(table);
+    }
+
+    body.appendChild(section);
+  }
+
+  if (totalFound === 0) {
+    const none = document.createElement('div');
+    none.className = 'err-msg';
+    none.style.color = 'var(--warn)';
+    none.textContent = 'No ReplayGain values found in any known location.';
+    body.appendChild(none);
+  }
+}
+
+function escapeHtml(s) {
+  return String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+}
+
+function formatBytes(n) {
+  if (n < 1024) return `${n} B`;
+  if (n < 1024 * 1024) return `${(n/1024).toFixed(1)} KB`;
+  return `${(n/1024/1024).toFixed(1)} MB`;
+}
+</script>
+</body>
+</html>
